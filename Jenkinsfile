@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -7,6 +8,7 @@ pipeline {
 
     environment {
         IMAGE_NAME = 'nodejs-demo-app'
+        DOCKERHUB_REPO = 'praveenkumar2017/nodejs-demo-app'
     }
 
     stages {
@@ -23,15 +25,9 @@ pipeline {
                 bat label: 'Install Node.js dependencies', script: '''
                     @echo off
                     node --version
-                    if errorlevel 1 (
-                        echo ERROR: Node.js is not available on this Jenkins agent PATH.
-                        exit /b 1
-                    )
+                    if errorlevel 1 exit /b 1
                     npm --version
-                    if errorlevel 1 (
-                        echo ERROR: npm is not available on this Jenkins agent PATH.
-                        exit /b 1
-                    )
+                    if errorlevel 1 exit /b 1
                     npm install --no-audit --no-fund
                 '''
             }
@@ -43,11 +39,8 @@ pipeline {
                 bat label: 'Check application syntax', script: '''
                     @echo off
                     node --check app.js
-                    if errorlevel 1 (
-                        echo ERROR: Node.js syntax validation failed.
-                        exit /b 1
-                    )
-                    echo Build validation completed; this application requires no compilation step.
+                    if errorlevel 1 exit /b 1
+                    echo Build validation completed.
                 '''
             }
         }
@@ -58,41 +51,64 @@ pipeline {
                 bat label: 'Run Node.js tests', script: '''
                     @echo off
                     npm test
-                    if errorlevel 1 (
-                        echo ERROR: The Node.js test suite failed.
-                        exit /b 1
-                    )
+                    if errorlevel 1 exit /b 1
                 '''
             }
         }
 
         stage('Docker Image Build') {
             steps {
-                echo 'Building the Docker image from the existing Dockerfile.'
+                echo 'Building the Docker image.'
                 bat label: 'Build Docker image', script: '''
                     @echo off
                     docker version
-                    if errorlevel 1 (
-                        echo ERROR: Docker is unavailable to the Jenkins agent. Check Docker Desktop and service-account access.
-                        exit /b 1
-                    )
+                    if errorlevel 1 exit /b 1
                     docker build --tag "%IMAGE_NAME%:%BUILD_NUMBER%" --tag "%IMAGE_NAME%:latest" .
-                    if errorlevel 1 (
-                        echo ERROR: Docker image build failed.
-                        exit /b 1
-                    )
-                    echo Successfully built %IMAGE_NAME%:%BUILD_NUMBER% and %IMAGE_NAME%:latest.
+                    if errorlevel 1 exit /b 1
+                    echo Docker image build successful.
                 '''
+            }
+        }
+
+        stage('Docker Hub Push') {
+            steps {
+                echo 'Pushing Docker images to Docker Hub.'
+                withCredentials([usernamePassword(
+                    credentialsId: 'dockerhub-credentials',
+                    usernameVariable: 'DOCKERHUB_USERNAME',
+                    passwordVariable: 'DOCKERHUB_PASSWORD'
+                )]) {
+                    bat label: 'Login and push Docker images', script: '''
+                        @echo off
+                        powershell -NoProfile -Command "$env:DOCKERHUB_PASSWORD | docker login --username $env:DOCKERHUB_USERNAME --password-stdin"
+                        if errorlevel 1 exit /b 1
+
+                        docker tag "%IMAGE_NAME%:%BUILD_NUMBER%" "%DOCKERHUB_REPO%:%BUILD_NUMBER%"
+                        if errorlevel 1 exit /b 1
+
+                        docker tag "%IMAGE_NAME%:latest" "%DOCKERHUB_REPO%:latest"
+                        if errorlevel 1 exit /b 1
+
+                        docker push "%DOCKERHUB_REPO%:%BUILD_NUMBER%"
+                        if errorlevel 1 exit /b 1
+
+                        docker push "%DOCKERHUB_REPO%:latest"
+                        if errorlevel 1 exit /b 1
+
+                        docker logout
+                        echo Both Docker images pushed successfully.
+                    '''
+                }
             }
         }
     }
 
     post {
         success {
-            echo 'CI pipeline completed successfully.'
+            echo 'CI/CD pipeline completed successfully.'
         }
         failure {
-            echo 'CI pipeline failed. Review the error output in the failed stage above.'
+            echo 'Pipeline failed. Review the failed stage in Console Output.'
         }
     }
 }
